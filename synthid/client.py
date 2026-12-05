@@ -27,6 +27,7 @@ from .constants import (
     DEFAULT_USER_AGENT,
     EXTENSION_MIME_MAP,
     MAX_FILE_SIZE_BYTES,
+    RPC_ID,
     SCOTTY_UPLOAD_URL,
     SECURETOKEN_URL,
 )
@@ -247,7 +248,7 @@ class SynthIDClient:
         mime_type: str,
         fps: Optional[int] = None,
     ) -> Dict[str, Any]:
-        """Call `batchexecute?rpcids=TZRKo` to verify watermark on an uploaded Scotty `blob_id`."""
+        """Call `batchexecute?rpcids=vZ4jac` to verify watermark on an uploaded Scotty `blob_id`."""
         self.ensure_valid_id_token()
         modality = get_modality(mime_type)
 
@@ -258,13 +259,14 @@ class SynthIDClient:
         else:
             inner_req = [None, [[media_entry]], 0]
 
-        inner_json = json.dumps(inner_req, separators=(",", ":"))
-        f_req = json.dumps([[["TZRKo", inner_json, None, "generic"]]], separators=(",", ":"))
+        outer_req = [inner_req]
+        inner_json = json.dumps(outer_req, separators=(",", ":"))
+        f_req = json.dumps([[[RPC_ID, inner_json, None, "generic"]]], separators=(",", ":"))
         form_data = urllib.parse.urlencode({"f.req": f_req}).encode("utf-8")
 
         query = urllib.parse.urlencode(
             {
-                "rpcids": "TZRKo",
+                "rpcids": RPC_ID,
                 "source-path": f"/{modality}-detection",
                 "hl": "en-US",
                 "rt": "c",

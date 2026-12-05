@@ -16,6 +16,7 @@ DEFAULT_USER_AGENT = (
 SCOTTY_UPLOAD_URL = "https://content-push.googleapis.com/upload/"
 BATCHEXECUTE_URL = "https://synthid.com/_/WatermarkApp/data/batchexecute"
 SECURETOKEN_URL = "https://securetoken.googleapis.com/v1/token"
+RPC_ID = "vZ4jac"
 
 DROPZONE_PREFIX = "/synthid-demo-drop-zone/ttl_1d/"
 MAX_FILE_SIZE_BYTES = 104_857_600  # 100 MB
@@ -74,4 +75,18 @@ QUOTA_TYPE_MAP: Dict[int, str] = {
     4: "audio_similar",
     5: "video",
     6: "video_similar",
+}
+
+C2PA_STATUS_MAP: Dict[int, str] = {
+    0: "unknown",
+    1: "detected",
+    2: "not_detected",
+    3: "unable_to_verify",
+}
+
+C2PA_GENAI_MAP: Dict[int, str] = {
+    0: "unknown",
+    1: "no",
+    2: "created",
+    3: "altered",
 }

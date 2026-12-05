@@ -1,6 +1,6 @@
 # SynthID Detector (`https://synthid.com/`) 底层接口与协议技术文档
 
-本文档详细记录 Google DeepMind **SynthID Detector**（`https://synthid.com/`）的前后端架构、身份认证、反滥用校验、Scotty 媒体上传协议以及 Boq `batchexecute` (`TZRKo`) 的 Protobuf (JSPB) 字段映射规范。
+本文档详细记录 Google DeepMind **SynthID Detector**（`https://synthid.com/`）的前后端架构、身份认证、反滥用校验、Scotty 媒体上传协议以及 Boq `batchexecute` (`vZ4jac`，2026-12-04 前为 `TZRKo`) 的 Protobuf (JSPB) 字段映射规范。
 
 ---
 
@@ -29,9 +29,9 @@ sequenceDiagram
     Client->>Scotty: POST {X-Goog-Upload-URL} (X-Goog-Upload-Command: upload, finalize)
     Scotty-->>Client: 200 OK (Body: /synthid-demo-drop-zone/ttl_1d/users/{uid}/files/{uuid})
 
-    Note over Client,Boq: 4. 调用 Boq RPC (rpcids=TZRKo) 执行水印检测
-    Client->>Boq: POST /_/WatermarkApp/data/batchexecute?rpcids=TZRKo (Header: X-Goog-Ext-525006476-Jspb)
-    Boq-->>Client: 200 OK (返回 JSPB 数组：状态码、合作方、置信度、热力图或时间轴区间)
+    Note over Client,Boq: 4. 调用 Boq RPC (rpcids=vZ4jac) 执行水印与 C2PA 检测
+    Client->>Boq: POST /_/WatermarkApp/data/batchexecute?rpcids=vZ4jac (Header: X-Goog-Ext-525006476-Jspb)
+    Boq-->>Client: 200 OK (返回 JSPB 数组：[SynthID 结果, C2PA 结果])
 ```
 
 ---
@@ -91,7 +91,7 @@ sequenceDiagram
 
 ### 3. 为什么单次提取的 `(push_filename, bg_token)` 可以无限次跨文件复用？
 1. **路径确定性**：Scotty 上传接口返回的 `blobId` 固定为 `/synthid-demo-drop-zone/ttl_1d/` + 请求头中的 `Push-Filename`（即 `users/{uid}/files/{uuid}`）。
-2. **用后即焚机制**：每次 `TZRKo` 检测完成后，后端会自动清理 drop-zone 中的该临时文件（若对已消费的 `blobId` 再次调用 `TZRKo` 会返回 gRPC 错误码 `13 INTERNAL`）。
+2. **用后即焚机制**：每次 `vZ4jac` 检测完成后，后端会自动清理 drop-zone 中的该临时文件（若对已消费的 `blobId` 再次调用 `vZ4jac` 会返回 gRPC 错误码 `13 INTERNAL`）。
 3. **签名匹配复用**：由于 `bg_token` 内部签名绑定的是 `{ blobref: "/synthid-demo-drop-zone/ttl_1d/users/{uid}/files/{uuid}" }`，只要每次上传新文件（无论是图片、音频还是视频）时在 Scotty 请求头中**固定传入同一个 `Push-Filename`**，Scotty 就会将新文件写入同一个 `blobId` 路径，从而与 `bg_token` 内的 `blobref` 签名保持一致。
 
 ---
@@ -145,10 +145,12 @@ Content-Type: application/x-www-form-urlencoded;charset=UTF-8
 
 ---
 
-## 五、水印检测 RPC 协议 (`batchexecute` / `TZRKo`)
+## 五、水印检测 RPC 协议 (`batchexecute` / `vZ4jac`)
+
+> **协议变更说明（2026-12-04）**：`boq_deepmind-visualization-deepmind-uiserver_20261204.05_p0` 将检测 RPC 从 `TZRKo` 替换为 `vZ4jac`（继续请求 `TZRKo` 会直接返回 HTTP 400），并在请求和响应外层新增了一层包裹消息以同时返回 C2PA Content Credentials 检测结果。
 
 ### 1. 请求报文格式
-* **Endpoint**：`POST https://synthid.com/_/WatermarkApp/data/batchexecute?rpcids=TZRKo&source-path=%2Fimage-detection&hl=en-US&rt=c`
+* **Endpoint**：`POST https://synthid.com/_/WatermarkApp/data/batchexecute?rpcids=vZ4jac&source-path=%2Fimage-detection&hl=en-US&rt=c`
 * **Headers**：
   ```http
   Content-Type: application/x-www-form-urlencoded;charset=utf-8
@@ -157,21 +159,21 @@ Content-Type: application/x-www-form-urlencoded;charset=UTF-8
   Origin: https://synthid.com
   Referer: https://synthid.com/
   ```
-* **Form Body (`f.req`)**：
-  * **图片 / 音频 (`_.s7(blobId, mimeType)`)**：
+* **Form Body (`f.req`)**（外层消息 `field 1` 包裹原请求体数组）：
+  * **图片 / 音频**：
     ```json
-    [[["TZRKo","[null,[[[\"image/jpeg\",null,null,null,null,null,\"/synthid-demo-drop-zone/ttl_1d/users/...\"]]],0]",null,"generic"]]]
+    [[["vZ4jac","[[null,[[[\"image/jpeg\",null,null,null,null,null,\"/synthid-demo-drop-zone/ttl_1d/users/...\"]]],0]]",null,"generic"]]]
     ```
-  * **视频 (`Kea`)**（额外在顶层请求消息 `_.T0` 的 `field 7` 传入视频帧率 `fps`，默认 `30`）：
+  * **视频**（在内层请求消息的 `field 7` 传入视频帧率 `fps`，默认 `30`）：
     ```json
-    [[["TZRKo","[null,[[[\"video/mp4\",null,null,null,null,null,\"/synthid-demo-drop-zone/ttl_1d/users/...\"]]],0,null,null,null,30]",null,"generic"]]]
+    [[["vZ4jac","[[null,[[[\"video/mp4\",null,null,null,null,null,\"/synthid-demo-drop-zone/ttl_1d/users/...\"]]],0,null,null,null,30]]",null,"generic"]]]
     ```
 
 ---
 
 ### 2. 响应报文与 Protobuf (JSPB) 字段映射
 
-去掉响应头部的防 XSSI 前缀 `)]}'` 后，提取 `["wrb.fr", "TZRKo", "<inner_json>", null, null, <error_ext>, "generic"]`：
+去掉响应头部的防 XSSI 前缀 `)]}'` 后，提取 `["wrb.fr", "vZ4jac", "<inner_json>", null, null, <error_ext>, "generic"]`：
 
 #### (1) RPC 错误码 (`<error_ext>`)
 当 `<inner_json>` 为 `null` 时，`<error_ext>` 返回 gRPC 错误码数组：
@@ -180,14 +182,21 @@ Content-Type: application/x-www-form-urlencoded;charset=UTF-8
 * `[13]` (`INTERNAL`)：`blobId` 对应的临时文件不存在或已被前一次检测消费。
 * `[16]` (`UNAUTHENTICATED`)：`id_token` 无效或已过期。
 
-#### (2) 正常响应顶层数组 `d = JSON.parse(<inner_json>)`
+#### (2) 正常响应外层数组 `outer = JSON.parse(<inner_json>)`
 
-| 顶层索引 | Protobuf 字段 | 含义 |
+| 外层索引 | Protobuf 字段 | 含义 |
 | :--- | :--- | :--- |
-| `d[4]` | `field 5` (`repeated`) | 检测结果列表 `_.X7(d)`，取首元素 `e = d[4][0]` |
-| `d[6]` | `field 7` | 配额超限信息 `_.U7`，其中 `d[6][0][2]` 为配额类型（`1/2`=image, `3/4`=audio, `5/6`=video），`d[6][0][3][0]` 为冷却等待秒数 |
+| `outer[0]` | `field 1` | SynthID 水印检测结果 `d = outer[0]`（结构与原 `TZRKo` 顶层一致） |
+| `outer[1]` | `field 2` | C2PA Content Credentials 检测结果 `c = outer[1]`（可选） |
 
-#### (3) 检测结果对象 `e = d[4][0]` 字段结构
+#### (3) SynthID 检测结果 `d = outer[0]`
+
+| 索引 | Protobuf 字段 | 含义 |
+| :--- | :--- | :--- |
+| `d[4]` | `field 5` (`repeated`) | 检测结果列表，取首元素 `e = d[4][0]` |
+| `d[6]` | `field 7` | 配额超限信息，其中 `d[6][0][2]` 为配额类型（`1/2`=image, `3/4`=audio, `5/6`=video），`d[6][0][3][0]` 为冷却等待秒数 |
+
+#### (4) 检测结果对象 `e = d[4][0]` 字段结构
 
 | 数组索引 | Protobuf 字段 | 适用模态 | 含义与取值规则 |
 | :--- | :--- | :--- | :--- |
@@ -198,5 +207,15 @@ Content-Type: application/x-www-form-urlencoded;charset=UTF-8
 | **`e[7]`** | `field 8` | Video | 视频双轨检测结果 `[audio_segments, video_segments, has_audio_track]`：<br>• `e[7][0]`：音轨水印时间段 `[[start_sec, end_sec], ...]`<br>• `e[7][1]`：视频画面轨水印时间段 `[[start_sec, end_sec], ...]`<br>• `e[7][2]`：布尔值，视频是否包含可分析音轨 |
 | **`e[9]`** | `field 10` | 全部 | 当 `e[0] === 1` 时的**无法判定细分原因码 (`abstention_code`)**：<br>• `1`: `"empty"`（空文件）<br>• `2`: `"low_resolution"`（分辨率过低）<br>• `3`: `"not_enough_detail"`（细节不足）<br>• `4`: `"low_fps"`（视频低于 10 FPS）<br>• `5`: `"low_quality"`（质量过低）<br>• `6`: `"possible_tampering"`（疑似篡改或仅局部使用 AI）<br>• `7`: `"audio_too_long"` / `"video_too_long"`（时长超限）<br>• `8`: `"media_too_short"`（时长过短） |
 | **`e[10]`** | `field 11` | 全部 | 当 `e[0] === 3` 时的**水印来源类型**：<br>• `1` = Google 原生 SynthID 水印（`"google"`）<br>• `2` = 第三方合作伙伴水印/C2PA（具体名称见 `e[11]`） |
-| **`e[11]`** | `field 12` | 全部 | 合作方标识字符串（如 `"openai"`, `"nvidia"`, `"kakao"`） |
+| **`e[11]`** | `field 12` | 全部 | 合作方标识字符串（如 `"openai"`, `"nvidia"`, `"kakao"`, `"apple"`, `"heygen"`） |
 | **`e[12]`** | `field 13` | Image | 置信度等级枚举：`6` = `"Very High"`，`5` = `"High"`，`4` = `"Mid"` |
+
+#### (5) C2PA 结果对象 `c = outer[1]` 字段结构
+
+| 数组索引 | Protobuf 字段 | 含义与取值规则 |
+| :--- | :--- | :--- |
+| **`c[0]`** | `field 1` | C2PA 检测状态码：`1` = `detected`，`2` = `not_detected`，`3` = `unable_to_verify` |
+| **`c[1]`** | `field 2` | 签发公司名称（如 `"Google LLC"`、`"OpenAI OpCo, LLC"`） |
+| **`c[2]`** | `field 3` | 生成/处理系统名称（如 `"Google Media Processing Services"`、`"OpenAI Media Service"`） |
+| **`c[4]`** | `field 5` | GenAI 生成/修改标识：`0` = `unknown`，`1` = `no`，`2` = `created`，`3` = `altered` |
+| **`c[5]`** | `field 6` | 生成/修改时间戳 `google.protobuf.Timestamp` 数组 `[seconds, nanos?]` |

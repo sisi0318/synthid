@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Boq `batchexecute` frame parser and `TZRKo` Protobuf (JSPB) response decoder."""
+"""Boq `batchexecute` frame parser and `vZ4jac` Protobuf (JSPB) response decoder."""
 
 from __future__ import annotations
 
@@ -7,7 +7,14 @@ import json
 import math
 from typing import Any, Dict, List, Optional
 
-from .constants import ABSTENTION_REASONS, CONFIDENCE_ENUM_MAP, QUOTA_TYPE_MAP
+from .constants import (
+    ABSTENTION_REASONS,
+    C2PA_GENAI_MAP,
+    C2PA_STATUS_MAP,
+    CONFIDENCE_ENUM_MAP,
+    QUOTA_TYPE_MAP,
+    RPC_ID,
+)
 from .exceptions import SynthIDError
 
 
@@ -97,13 +104,41 @@ def _parse_segments(raw_segments: Any) -> List[Dict[str, float]]:
     ]
 
 
+def _parse_c2pa(raw_c2pa: Any) -> Optional[Dict[str, Any]]:
+    """Parse outer Field 2 (index 1) C2PA Content Credentials result."""
+    if not isinstance(raw_c2pa, list) or not raw_c2pa:
+        return None
+    status_code = raw_c2pa[0] if len(raw_c2pa) >= 1 and isinstance(raw_c2pa[0], int) else None
+    company = raw_c2pa[1] if len(raw_c2pa) >= 2 and isinstance(raw_c2pa[1], str) and raw_c2pa[1] else None
+    system = raw_c2pa[2] if len(raw_c2pa) >= 3 and isinstance(raw_c2pa[2], str) and raw_c2pa[2] else None
+    genai_code = raw_c2pa[4] if len(raw_c2pa) >= 5 and isinstance(raw_c2pa[4], int) else None
+    ts = raw_c2pa[5] if len(raw_c2pa) >= 6 and isinstance(raw_c2pa[5], list) else None
+    timestamp_seconds: Optional[int] = None
+    if ts and len(ts) >= 1 and ts[0] is not None:
+        try:
+            sec = int(ts[0])
+            if sec > 0:
+                timestamp_seconds = sec
+        except (TypeError, ValueError):
+            pass
+    return {
+        "status": C2PA_STATUS_MAP.get(status_code, "unknown") if status_code is not None else "unknown",
+        "status_code": status_code,
+        "company": company,
+        "system": system,
+        "genai_status": C2PA_GENAI_MAP.get(genai_code, "unknown") if genai_code is not None else None,
+        "genai_status_code": genai_code,
+        "timestamp_seconds": timestamp_seconds,
+    }
+
+
 def decode_tzrko_payload(
     payload: List[Any],
     modality: str = "image",
     mime_type: str = "",
     blob_id: str = "",
 ) -> Dict[str, Any]:
-    """Decode the inner `TZRKo` JSPB array into a structured result dictionary."""
+    """Decode the inner SynthID JSPB array (previously top-level in `TZRKo`, now `vZ4jac` field 1)."""
     result: Dict[str, Any] = {
         "modality": modality,
         "mime_type": mime_type,
@@ -122,6 +157,7 @@ def decode_tzrko_payload(
         "video_segments": [],
         "has_audio_track": None,
         "quota_error": None,
+        "c2pa": None,
         "raw_payload": payload,
     }
 
@@ -177,13 +213,35 @@ def decode_tzrko_payload(
     return result
 
 
+def decode_vz4jac_payload(
+    payload: List[Any],
+    modality: str = "image",
+    mime_type: str = "",
+    blob_id: str = "",
+) -> Dict[str, Any]:
+    """Decode the outer `vZ4jac` JSPB array (`[synthid_payload, c2pa_payload]`) into a structured result."""
+    if not isinstance(payload, list):
+        raise SynthIDError(f"Unexpected vZ4jac payload type: {type(payload).__name__}")
+    inner_payload = payload[0] if len(payload) >= 1 and isinstance(payload[0], list) else []
+    c2pa_payload = payload[1] if len(payload) >= 2 else None
+    result = decode_tzrko_payload(
+        inner_payload,
+        modality=modality,
+        mime_type=mime_type,
+        blob_id=blob_id,
+    )
+    result["c2pa"] = _parse_c2pa(c2pa_payload)
+    result["raw_payload"] = payload
+    return result
+
+
 def parse_batchexecute_response(
     raw_text: str,
     modality: str = "image",
     mime_type: str = "",
     blob_id: str = "",
 ) -> Dict[str, Any]:
-    """Extract the `wrb.fr` frame for `TZRKo` from a Boq chunked response and decode it."""
+    """Extract the `wrb.fr` frame for `vZ4jac` (or legacy `TZRKo`) from a Boq chunked response and decode it."""
     cleaned = raw_text.lstrip()
     if cleaned.startswith(")]}'"):
         cleaned = cleaned[4:].lstrip()
@@ -197,7 +255,7 @@ def parse_batchexecute_response(
             parsed_line = json.loads(line_str)
             if isinstance(parsed_line, list):
                 for item in parsed_line:
-                    if isinstance(item, list) and len(item) >= 3 and item[0] == "wrb.fr" and item[1] == "TZRKo":
+                    if isinstance(item, list) and len(item) >= 3 and item[0] == "wrb.fr" and item[1] in (RPC_ID, "TZRKo"):
                         wrb_entry = item
                         break
             if wrb_entry:
@@ -206,17 +264,19 @@ def parse_batchexecute_response(
             continue
 
     if not wrb_entry:
-        raise SynthIDError(f"Could not find wrb.fr TZRKo frame in response: {raw_text[:500]}")
+        raise SynthIDError(f"Could not find wrb.fr {RPC_ID} frame in response: {raw_text[:500]}")
 
+    rpc_id = wrb_entry[1]
     payload_str = wrb_entry[2]
     error_ext = wrb_entry[5] if len(wrb_entry) > 5 else None
     if payload_str is None:
         raise SynthIDError(
-            f"TZRKo RPC returned error frame: {json.dumps(error_ext)} "
+            f"{rpc_id} RPC returned error frame: {json.dumps(error_ext)} "
             "(3=INVALID_ARGUMENT, 7=PERMISSION_DENIED/bg_token mismatch, 13=INTERNAL/blob consumed, 16=UNAUTHENTICATED)"
         )
 
-    return decode_tzrko_payload(
+    decoder = decode_vz4jac_payload if rpc_id == RPC_ID else decode_tzrko_payload
+    return decoder(
         json.loads(payload_str),
         modality=modality,
         mime_type=mime_type,
