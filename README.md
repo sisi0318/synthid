@@ -80,7 +80,7 @@ Google DeepMind **SynthID Detector**（`https://synthid.com/`）的独立 Python
      };
 
      const checkBody = (bodyStr) => {
-       if (typeof bodyStr === "string" && bodyStr.includes("TZRKo")) {
+       if (typeof bodyStr === "string" && (bodyStr.includes("vZ4jac") || bodyStr.includes("TZRKo"))) {
          const m = decodeURIComponent(bodyStr).match(/users\/[^"\\&\s]+\/files\/[0-9a-f-]+/i);
          if (m) {
            pushFilename = m[0];
@@ -130,7 +130,7 @@ Google DeepMind **SynthID Detector**（`https://synthid.com/`）的独立 Python
 ### 方式 B：浏览器 `F12` 手动查找
 
 1. **`refresh_token`**：`F12` -> **Application** -> **IndexedDB** -> `firebaseLocalStorageDb` -> `firebaseLocalStorage` -> 展开记录中的 `value.stsTokenManager.refreshToken`。
-2. **`bg_token` 与 `push_filename`**：在网页随便上传一个文件，打开 `F12` -> **Network** 筛选 **`TZRKo`**（点击 `batchexecute?rpcids=TZRKo` 请求）：
+2. **`bg_token` 与 `push_filename`**：在网页随便上传一个文件，打开 `F12` -> **Network** 筛选 **`vZ4jac`**（点击 `batchexecute?rpcids=vZ4jac` 请求）：
    * **Request Headers** -> `x-goog-ext-525006476-jspb`：复制数组第 6 项（以 `!` 开头的字符串）作为 `bg_token`。
    * **Payload** -> `f.req`：复制其中的 `users/{uid}/files/{uuid}` 路径作为 `push_filename`。
 
@@ -193,7 +193,7 @@ synthid/
 │   ├── __init__.py           # 导出接口 (SynthIDClient, SynthIDError, run_server)
 │   ├── __main__.py           # 模块命令行入口 (python -m synthid)
 │   ├── auth.py               # JWT 解码、过期判定与凭证格式标准化
-│   ├── client.py             # 核心客户端 (Token 自动续期 + Scotty 上传 + TZRKo 调用)
+│   ├── client.py             # 核心客户端 (Token 自动续期 + Scotty 上传 + vZ4jac 调用)
 │   ├── constants.py          # 接口常量、MIME 映射与枚举字典
 │   ├── exceptions.py         # 自定义异常定义
 │   ├── parser.py             # Boq 响应帧解析与 Protobuf (JSPB) 解码器
